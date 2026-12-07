@@ -590,10 +590,46 @@ function commitBuffer(idx, buf, env) {
   return {};
 }
 
+// Detail of a warning message: field 8 is the severity, 2 for a warning
+// (browser HAR 2026-12-07, the Flexible Time Bank notice)
+function warningDetail() {
+  return [
+    'TMMTIMESHEET',
+    '0',
+    'TMMTS',
+    '17028',
+    '-1',
+    'EN',
+    '-60000',
+    'null',
+    '2',
+    '.0',
+    '17028.TMMTS',
+    'null',
+    false,
+    false,
+    -60000,
+  ];
+}
+
+// Live holds a save on a warning: the 206 fails, nothing is committed, and a
+// bare 206 with G=true (the user accepting the warning) commits the held save
+function heldOnWarning(cmd, idx, env) {
+  const { warnings, faults } = env;
+  if (!warnings || !warnings.has(idx) || (faults && faults.has(idx))) return null;
+  if (cmd.codes.G === 'true') {
+    warnings.delete(idx);
+    return null;
+  }
+  return { rescd: -1, messages: [['\n' + warnings.get(idx), warningDetail()]] };
+}
+
 function commit(cmd, env) {
   const { session } = env;
   const idx = int(cmd.codes.C);
   const frame = { rsKey: int(cmd.codes.K), cmdCd: 206 };
+  const held = heldOnWarning(cmd, idx, env);
+  if (held) return [Object.assign(frame, held)];
   const parentPut = session.parentPuts.get(idx);
   session.parentPuts.delete(idx);
 

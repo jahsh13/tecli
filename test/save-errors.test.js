@@ -100,3 +100,88 @@ test('an HTML reply to the re-fetch after a save without rows is an unknown outc
   const client = stubClient([saved, '<html><body>x</body></html>']);
   await assert.rejects(() => client.save(), DirectClient.SaveOutcomeUnknownError);
 });
+
+// The 206 reply of a browser save that Costpoint held on a warning, as
+// captured 2026-12-07 (HAR, error slot verbatim). Field 8 of the detail is the
+// severity: 2 warning; the revision prompt in captured/prev-period-edit/017
+// carries 3.
+const FTB_WARNING =
+  '\n[2026-12-13] - Warning - You will need to use or reverse your remaining Flexible Time Bank hours prior to signing your final timesheet of the fiscal year: 01/01/2027.';
+const FTB_DETAIL = [
+  'TMMTIMESHEET',
+  '0',
+  'TMMTS',
+  '17028',
+  '-1',
+  'EN',
+  '-60000',
+  'null',
+  '2',
+  '.0',
+  '17028.TMMTS',
+  'null',
+  false,
+  false,
+  -60000,
+];
+
+function heldResponse(messages) {
+  const resp = codec.buildResponse([
+    { rsKey: 0, cmdCd: 206, rescd: -1, error: 'placeholder' },
+    { rsKey: -1, cmdCd: 507 },
+  ]);
+  return resp.replace(JSON.stringify([['placeholder', []]]), JSON.stringify(messages));
+}
+
+function recordingClient(responses) {
+  const client = stubClient(responses);
+  const sent = [];
+  client._postServlet = async body => {
+    sent.push(new URLSearchParams(body));
+    return responses.shift();
+  };
+  return { client, sent };
+}
+
+test('a save held on a warning is acknowledged with a bare G=true 206', async () => {
+  const acked = codec.buildResponse([
+    { rsKey: 0, cmdCd: 206 },
+    { rsKey: -1, cmdCd: 507 },
+  ]);
+  const { client, sent } = recordingClient([heldResponse([[FTB_WARNING, FTB_DETAIL]]), acked, acked]);
+  const result = await client.save();
+  assert.deepEqual(result.warnings, [FTB_WARNING.trim()]);
+  const ack = sent[1];
+  assert.ok(ack.get('cmd').startsWith('206ATMMTIMESHEETC\x05DGtrueP\x07C0P\x07UtrueP\x07K0P\x07VtrueP\x07C\x05'));
+  assert.equal(ack.get('data').replaceAll('K\x01', ''), '', 'the ack carries no PUT data');
+});
+
+test('a 206 error with error severity fails and is not acknowledged', async () => {
+  const detail = [...FTB_DETAIL];
+  detail[8] = '3';
+  const { client, sent } = recordingClient([heldResponse([['Account required', detail]])]);
+  await assert.rejects(() => client.save(), /Save error: Account required/);
+  assert.equal(sent.length, 1);
+});
+
+test('a warning next to an error fails the save', async () => {
+  const detail = [...FTB_DETAIL];
+  detail[8] = '3';
+  const { client, sent } = recordingClient([
+    heldResponse([
+      [FTB_WARNING, FTB_DETAIL],
+      ['Account required', detail],
+    ]),
+  ]);
+  await assert.rejects(() => client.save(), /Account required/);
+  assert.equal(sent.length, 1);
+});
+
+test('a failed acknowledge fails the save', async () => {
+  const refused = codec.buildResponse([
+    { rsKey: 0, cmdCd: 206, rescd: -1, error: 'Timesheet is read only' },
+    { rsKey: -1, cmdCd: 507 },
+  ]);
+  const { client } = recordingClient([heldResponse([[FTB_WARNING, FTB_DETAIL]]), refused]);
+  await assert.rejects(() => client.save(), /Timesheet is read only/);
+});

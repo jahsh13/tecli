@@ -56,7 +56,8 @@ function encode204Slot({ rowNums, rowFlags, rows }, numCols) {
 /**
  * items: [{ rsKey, cmdCd, start, end, slot, rescd, error }], one per frame.
  * slot is a 204 data slot or absent (<NO DATA>); rescd defaults to 1 for a
- * slot and 0 otherwise; error is the message of a failed frame.
+ * slot and 0 otherwise; error is the message of a failed frame, messages a
+ * raw [[text, detail], ...] list in its place.
  */
 function buildResponse(items) {
   const frames = items.map(f =>
@@ -64,7 +65,7 @@ function buildResponse(items) {
   );
   const rescds = items.map(f => String(f.rescd !== undefined ? f.rescd : f.slot ? 1 : 0)).join(COMMA);
   const datas = items.map(f => f.slot || '<NO DATA>');
-  const errors = items.map(f => (f.error ? [[f.error, []]] : '<OK>'));
+  const errors = items.map(f => f.messages || (f.error ? [[f.error, []]] : '<OK>'));
   const body = [frames, rescds, datas, errors].map(v => JSON.stringify(v));
   // OPEN_RS column names ride in slot 5 as D.V(g,"maObjId",...), uncompressed
   const named = items.filter(f => f.columnNames);

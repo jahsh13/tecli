@@ -1211,16 +1211,7 @@ class DirectClient {
   async save() {
     debug('Saving timesheet...');
 
-    const body = this._buildSaveBatch();
-    const respText = await this._postServlet(body);
-
-    // Detect server crash response before parsing
-    if (respText.includes('onServletException')) {
-      debug('Save response (first 500 chars):', respText.substring(0, 500));
-      throw new Error('Server error (session may be invalid). Please try again.');
-    }
-
-    const parsed = parseSaveResponse(respText);
+    const { parsed, warnings } = await this._sendSave(this._buildSaveBatch());
 
     // Check for errors
     const hasRescdError = protocol.checkRescds(parsed);
@@ -1270,6 +1261,32 @@ class DirectClient {
 
     this._buildTableRows();
     debug('Timesheet saved.');
+    return { warnings };
+  }
+
+  /**
+   * Send a save batch. A 206 that Costpoint holds on warnings alone (2026-12-07:
+   * the Flexible Time Bank notice) is acknowledged like the browser does once
+   * the user accepts it: a bare 206 with G=true and no PUT, which commits the
+   * held save. Returns the parsed final reply and the warning texts.
+   */
+  async _sendSave(body) {
+    let parsed = await this._postSave(body);
+    const warnings = protocol.saveWarnings(parsed);
+    if (warnings.length > 0) {
+      debug('Save held on warnings, acknowledging: ' + warnings.join(' | '));
+      parsed = await this._postSave(this._buildSaveAckBatch());
+    }
+    return { parsed, warnings };
+  }
+
+  async _postSave(body) {
+    const respText = await this._postServlet(body);
+    if (respText.includes('onServletException')) {
+      debug('Save response (first 500 chars):', respText.substring(0, 500));
+      throw new Error('Server error (session may be invalid). Please try again.');
+    }
+    return parseSaveResponse(respText);
   }
 
   /**
@@ -1371,14 +1388,7 @@ class DirectClient {
     }
     debug('Saving with revision explanation...');
 
-    const body = this._buildRevisionSaveBatch(explanation);
-    const respText = await this._postServlet(body);
-
-    if (respText.includes('onServletException')) {
-      throw new Error('Server error (session may be invalid). Please try again.');
-    }
-
-    const parsed = parseSaveResponse(respText);
+    const { parsed, warnings } = await this._sendSave(this._buildRevisionSaveBatch(explanation));
     const hasRescdError = protocol.checkRescds(parsed);
     const err = protocol.checkErrors(parsed);
 
@@ -1395,6 +1405,7 @@ class DirectClient {
     this._revisionMeta = null;
     this._revisionRowNum = null;
     debug('Timesheet saved with revision explanation.');
+    return { warnings };
   }
 
   /**
@@ -3389,6 +3400,26 @@ class DirectClient {
       // 204 K0 positive + negative
       ...this._get204(0),
       // 204 K1 positive + negative
+      ...this._get204(1),
+      this._keepalive(),
+    ];
+    return protocol.buildRequestBody(this.sid, cmds);
+  }
+
+  // The browser's acknowledge of a save held on warnings (HAR 2026-12-07):
+  // the 206 again with G=true and nothing PUT, then the usual refresh
+  _buildSaveAckBatch() {
+    const cmds = [
+      this._wrap(
+        this._cmd(206, [
+          { code: 'G', value: 'true' },
+          { code: 'C', value: String(this.periodIdx) },
+          { code: 'U', value: 'true' },
+          { code: 'K', value: '0' },
+          { code: 'V', value: 'true' },
+        ])
+      ),
+      ...this._get204(0),
       ...this._get204(1),
       this._keepalive(),
     ];

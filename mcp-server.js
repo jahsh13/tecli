@@ -68,6 +68,9 @@ function signHint(data, back) {
   return `\n\nWeek is Open again. Call sign_timesheet with back=${back}.`;
 }
 
+// What Costpoint warned about when it accepted a save (the save went through)
+const saveNotes = warnings => warnings.map(w => `\nNote from Costpoint: ${w}`).join('');
+
 const text = (t, isError) => ({ content: [{ type: 'text', text: t }], ...(isError ? { isError: true } : {}) });
 
 // Some clients (code-mode-mcp) pass on only the text and drop isError, so
@@ -164,9 +167,9 @@ function buildServer(options = {}) {
       try {
         done = await mutate(cp);
         intended = cp.getData();
-        await cp.save();
+        const { warnings } = await cp.save();
         const data = cp.getData();
-        return text(`${done}. Saved.\n\n${formatTimesheet(data, back)}${signHint(data, back)}`);
+        return text(`${done}. Saved.${saveNotes(warnings)}\n\n${formatTimesheet(data, back)}${signHint(data, back)}`);
       } catch (e) {
         if (revisionHold.hold(e, back)) return revisionResult(e, summary);
         await releaseClient();
@@ -383,9 +386,10 @@ function buildServer(options = {}) {
       }
       const back = revisionHold.period;
       const cp = await manager.getClient(back);
+      let warnings = [];
       await revisionHold.finish(async () => {
         try {
-          await cp.saveWithExplanation(explanation);
+          ({ warnings } = await cp.saveWithExplanation(explanation));
         } catch (e) {
           // Like editWeek: a failed save must not leave its edits for the next
           // call. Releasing the session also drops the hold.
@@ -394,7 +398,9 @@ function buildServer(options = {}) {
         }
       });
       const data = cp.getData();
-      return text(`Saved with explanation.\n\n${formatTimesheet(data, back)}${signHint(data, back)}`);
+      return text(
+        `Saved with explanation.${saveNotes(warnings)}\n\n${formatTimesheet(data, back)}${signHint(data, back)}`
+      );
     }
   );
 

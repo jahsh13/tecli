@@ -501,22 +501,31 @@ function extract204(parsed, rsKey) {
   return merged;
 }
 
+// Field 8 of a message's detail array is its severity: 1 information
+// (!!EMPTY_MSS!!, sign-bisect logs), 2 warning (the Flexible Time Bank notice,
+// browser HAR 2026-12-07), 3 error (the revision prompt,
+// captured/prev-period-edit/017). A detail without it counts as an error.
+const SEVERITY_FIELD = 8;
+const SEVERITY_WARNING = '2';
+
+const messageSeverity = ([, detail]) => (Array.isArray(detail) ? String(detail[SEVERITY_FIELD]) : undefined);
+
+// Every [text, detail] message in frame i's error slot
+function frameMessages(parsed, i) {
+  const err = Array.isArray(parsed[3]) ? parsed[3][i] : undefined;
+  if (!Array.isArray(err)) return [];
+  return err.filter(Array.isArray).map(m => ({ text: String(m[0] || '').trim(), severity: messageSeverity(m) }));
+}
+
 /**
  * Check a parsed response for errors.
  * Returns null if all OK, or the first error string found.
  */
 function checkErrors(parsed) {
-  const errors = parsed[3];
-  if (!Array.isArray(errors)) return null;
-  for (const err of errors) {
-    if (err !== '<OK>' && err !== '<NO DATA>') {
-      if (typeof err === 'string') return err;
-      if (Array.isArray(err) && err.length > 0) {
-        // Error format: [[message, [details...]]]
-        if (Array.isArray(err[0])) return err[0][0];
-        return String(err[0]);
-      }
-    }
+  const errors = Array.isArray(parsed[3]) ? parsed[3] : [];
+  for (let i = 0; i < errors.length; i++) {
+    const err = frameError(parsed, i);
+    if (err !== null) return err;
   }
   return null;
 }
@@ -531,14 +540,18 @@ function resultCodes(parsed) {
 }
 
 /**
- * Error message of frame i, or null when the frame is OK.
+ * Error message of frame i, or null when the frame is OK. An error outranks
+ * a warning in the same frame.
  */
 function frameError(parsed, i) {
   const err = Array.isArray(parsed[3]) ? parsed[3][i] : undefined;
   if (err === undefined || err === '<OK>' || err === '<NO DATA>') return null;
   if (typeof err === 'string') return err;
-  if (Array.isArray(err) && err.length > 0) return Array.isArray(err[0]) ? err[0][0] : String(err[0]);
-  return null;
+  if (!Array.isArray(err) || err.length === 0) return null;
+  if (!Array.isArray(err[0])) return String(err[0]);
+  const messages = err.filter(Array.isArray);
+  const first = messages.find(m => messageSeverity(m) !== SEVERITY_WARNING) || messages[0];
+  return first[0];
 }
 
 /**
@@ -561,6 +574,22 @@ function isSaveRevisionRequired(parsed) {
   return frames.some(
     (f, i) => f.cmdCd === 206 && codes[i] < 0 && REVISION_REQUIRED_ERROR.test(frameError(parsed, i) || '')
   );
+}
+
+/**
+ * Texts of the warnings that held a CMD 206 save, or [] when the save was not
+ * held by warnings alone. Costpoint holds such a save (206 code -1, nothing
+ * committed) until the client resends a bare 206 with G=true, as the browser
+ * does once the user accepts the warning.
+ */
+function saveWarnings(parsed) {
+  const frames = parseFrames(parsed[0]);
+  const codes = resultCodes(parsed);
+  const failed = frames.flatMap((f, i) => (codes[i] < 0 || frameError(parsed, i) ? [i] : []));
+  if (failed.length === 0 || failed.some(i => frames[i].cmdCd !== 206 || !(codes[i] < 0))) return [];
+  const messages = failed.flatMap(i => frameMessages(parsed, i));
+  if (messages.length === 0 || messages.some(m => m.severity !== SEVERITY_WARNING)) return [];
+  return messages.map(m => m.text);
 }
 
 // ---------------------------------------------------------------------------
@@ -642,6 +671,7 @@ module.exports = {
   resultCodes,
   frameError,
   isSaveRevisionRequired,
+  saveWarnings,
   columnNames,
   // Request encoding
   encodePutRow,

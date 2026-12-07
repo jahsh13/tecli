@@ -169,8 +169,11 @@ function noteClientPeriods(cp) {
 }
 
 // Editing a processed previous week reopens it, and it must be signed again
-function savedStatus(msg) {
-  if (viewPeriod > 0 && data && normalizeTimesheetStatus(data.timesheetStatusCode).tone === 'open') {
+// warnings: what Costpoint warned about when it accepted the save
+function savedStatus(msg, warnings = []) {
+  if (warnings.length > 0) {
+    setStatus(chalk.green(msg) + '  ' + chalk.yellow('Note: ' + warnings.join(' ')), 15000);
+  } else if (viewPeriod > 0 && data && normalizeTimesheetStatus(data.timesheetStatusCode).tone === 'open') {
     setStatus(chalk.green(msg) + '  ' + chalk.yellow('This week is Open. Press [S] to sign.'), 8000);
   } else {
     setStatus(chalk.green(msg), 3000);
@@ -240,17 +243,18 @@ async function doSave() {
 
   const changes = Array.from(pendingChanges.values());
   const period = viewPeriod;
+  let warnings = [];
   try {
     await withClient(async cp => {
       await cp.setm(changes);
-      await cp.save();
+      ({ warnings } = await cp.save());
       storeClientData(cp);
       saveCache();
     }, period);
     loadViewData();
     pendingChanges.clear();
     clampCursor();
-    savedStatus('Saved ' + changes.length + ' change' + (changes.length !== 1 ? 's' : '') + '.');
+    savedStatus('Saved ' + changes.length + ' change' + (changes.length !== 1 ? 's' : '') + '.', warnings);
   } catch (e) {
     if (revisionHold.hold(e, period)) {
       stopSpinner();
@@ -273,9 +277,10 @@ async function doSave() {
         setStatus('Saving with explanation...');
         render();
         try {
+          let explained = [];
           await revisionHold.finish(held =>
             withClient(async cp => {
-              await cp.saveWithExplanation(explanation.trim());
+              ({ warnings: explained } = await cp.saveWithExplanation(explanation.trim()));
               storeClientData(cp);
               saveCache();
             }, held)
@@ -283,7 +288,7 @@ async function doSave() {
           loadViewData();
           pendingChanges.clear();
           clampCursor();
-          savedStatus('Saved with revision explanation.');
+          savedStatus('Saved with revision explanation.', explained);
         } catch (e2) {
           setStatus(chalk.red('Save failed: ' + e2.message), 5000);
         } finally {
@@ -351,6 +356,7 @@ async function runAdd(code, add, favorite = false) {
 
   try {
     let favoriteError = null;
+    let warnings = [];
     await withClient(async cp => {
       await add(cp);
       if (favorite) {
@@ -360,13 +366,18 @@ async function runAdd(code, add, favorite = false) {
           favoriteError = e.message;
         }
       }
-      await cp.save();
+      ({ warnings } = await cp.save());
       storeClientData(cp);
       saveCache();
     }, viewPeriod);
     loadViewData();
     clampCursor();
-    if (favoriteError) {
+    if (warnings.length > 0) {
+      savedStatus(
+        'Added ' + code + '.',
+        favoriteError ? [...warnings, 'Could not add to favorites: ' + favoriteError] : warnings
+      );
+    } else if (favoriteError) {
       setStatus(chalk.yellow('Added ' + code + '. Could not add to favorites: ' + favoriteError), 5000);
     } else {
       setStatus(chalk.green('Added ' + code + (favorite ? ' and saved to favorites.' : '.')), 3000);

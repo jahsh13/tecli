@@ -178,12 +178,14 @@ function saveCache() {
 // committed by this run) and, when a period stopped the run, `failed` or
 // `period`, so the page clears only what Costpoint has.
 async function saveAllChanges() {
-  if (isProcessing || pendingChanges.size === 0) return { success: true, message: 'No changes to save', saved: [] };
+  if (isProcessing || pendingChanges.size === 0)
+    return { success: true, message: 'No changes to save', saved: [], warnings: [] };
 
   isProcessing = true;
   syncStatus = 'syncing';
   const total = pendingChanges.size;
   const saved = [];
+  const warnings = [];
   let current = null;
 
   try {
@@ -193,14 +195,14 @@ async function saveAllChanges() {
       try {
         await withClient(async cp => {
           await cp.setm(changes);
-          await cp.save();
+          warnings.push(...(await cp.save()).warnings);
           storeClientData(cp, period);
           saveCache();
         }, period);
       } catch (e) {
         if (revisionHold.hold(e, period)) {
           syncStatus = 'idle';
-          return { revisionRequired: true, period, auditDetails: e.auditDetails, saved };
+          return { revisionRequired: true, period, auditDetails: e.auditDetails, saved, warnings };
         }
         throw e;
       }
@@ -210,7 +212,7 @@ async function saveAllChanges() {
 
     lastError = null;
     syncStatus = 'idle';
-    return { success: true, message: `Saved ${total} changes`, saved };
+    return { success: true, message: `Saved ${total} changes`, saved, warnings };
   } catch (e) {
     console.error('Save failed:', e.message);
     lastError = e.message;
@@ -236,12 +238,13 @@ async function saveWithExplanation(explanation) {
   isProcessing = true;
   syncStatus = 'syncing';
   const period = revisionHold.period;
+  let warnings = [];
 
   try {
     // Same period as the save that asked for it, so this reuses that session
     await revisionHold.finish(async () => {
       await withClient(async cp => {
-        await cp.saveWithExplanation(explanation);
+        ({ warnings } = await cp.saveWithExplanation(explanation));
         storeClientData(cp, period);
         saveCache();
       }, period);
@@ -269,8 +272,9 @@ async function saveWithExplanation(explanation) {
     throw e;
   }
   const saved = [period, ...rest.saved];
-  if (rest.revisionRequired) return { ...rest, saved };
-  return { success: true, message: 'Saved with revision explanation', saved };
+  warnings = [...warnings, ...rest.warnings];
+  if (rest.revisionRequired) return { ...rest, saved, warnings };
+  return { success: true, message: 'Saved with revision explanation', saved, warnings };
 }
 
 // Add a project to one week's timesheet. add(cp) stages the line: a typed
@@ -295,7 +299,8 @@ async function addProject(add, period, favorite = false) {
           warning = `Could not add to favorites: ${e.message}`;
         }
       }
-      await cp.save();
+      const { warnings } = await cp.save();
+      if (warnings.length > 0) warning = [...warnings, ...(warning ? [warning] : [])].join(' ');
       storeClientData(cp, period);
       saveCache();
     }, period);

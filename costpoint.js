@@ -109,6 +109,7 @@ class Costpoint {
     await this._checkSaveResponse(await response);
     await this._waitForIdle();
     await this._refreshTimesheetStatus();
+    return { warnings: [] };
   }
 
   // Finish a save that raised RevisionRequiredError: the browser is showing
@@ -127,6 +128,7 @@ class Costpoint {
     await this._checkSaveResponse(await response);
     await this._waitForIdle();
     await this._refreshTimesheetStatus();
+    return { warnings: [] };
   }
 
   // Same checks as DirectClient.save(): the browser does not surface a

@@ -140,11 +140,16 @@ async function withSpinner(text, done, fn) {
   }
 }
 
+// A save Costpoint accepted after a warning (e.g. the Flexible Time Bank notice)
+function showSaveWarnings(s, { warnings }) {
+  s.succeed('Saved');
+  for (const w of warnings) console.log(chalk.yellow('  Note: ' + w));
+}
+
 async function saveWithSpinner(cp) {
   const s = spin('Saving...');
   try {
-    await cp.save();
-    s.succeed('Saved');
+    showSaveWarnings(s, await cp.save());
   } catch (e) {
     if (e.name !== 'RevisionRequiredError') {
       s.fail('Save failed');
@@ -176,8 +181,7 @@ async function saveWithSpinner(cp) {
 
     const s2 = spin('Saving...');
     try {
-      await cp.saveWithExplanation(explanation);
-      s2.succeed('Saved');
+      showSaveWarnings(s2, await cp.saveWithExplanation(explanation));
     } catch (e2) {
       s2.fail('Save failed');
       throw e2;

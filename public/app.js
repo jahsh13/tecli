@@ -464,7 +464,7 @@
       }
 
       updateSyncStatus('idle');
-      showSuccess('Changes saved successfully!');
+      showSaved('Changes saved successfully!', saveResult.warnings);
     } catch (err) {
       console.error('Save failed:', err);
       showError(err.message || 'Failed to save changes. Please try again.');
@@ -573,7 +573,7 @@
 
         if (reloadAfter) {
           overlay.remove();
-          showSuccess('Saved with revision explanation. Reloading...');
+          showSaved('Saved with revision explanation. Reloading...', result.warnings);
           setTimeout(() => {
             window.location.reload();
           }, 1000);
@@ -583,7 +583,7 @@
         updateSyncStatus('idle');
         updateSaveButton();
         overlay.remove();
-        showSuccess('Changes saved with revision explanation.');
+        showSaved('Changes saved with revision explanation.', result.warnings);
       } catch (err) {
         submitBtn.disabled = false;
         submitBtn.textContent = 'Continue';
@@ -1080,7 +1080,7 @@
     }
   }
 
-  function showSuccess(message) {
+  function showSuccess(message, ms = 3000) {
     if (errorMessage && errorBanner) {
       errorBanner.classList.remove('error-banner');
       errorBanner.classList.add('success-banner');
@@ -1088,8 +1088,15 @@
       errorBanner.style.display = 'flex';
       setTimeout(() => {
         errorBanner.style.display = 'none';
-      }, 3000);
+      }, ms);
     }
+  }
+
+  // A save Costpoint accepted after warnings (e.g. the Flexible Time Bank
+  // notice): the note stays on screen longer than a plain success
+  function showSaved(message, warnings) {
+    if (!warnings || warnings.length === 0) return showSuccess(message);
+    return showSuccess(message + ' Note: ' + warnings.join(' '), 15000);
   }
 
   function showModal(modal) {

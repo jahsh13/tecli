@@ -57,8 +57,10 @@ function send(res, status, body, headers = {}) {
  * or comma string), today (YYYY-MM-DD), user/password (unset accepts any
  * login), sessionTtlMs, stateFile.
  * Returns { server, port, url, db, sessions, reset(), failSave(period, error),
- * stall(count), dropSave(count), htmlSave(count, { commit }), rowlessSave(count), expire(sid),
- * close() }. failSave makes the next 206 for that period fail. stall leaves
+ * stall(count), dropSave(count), htmlSave(count, { commit }), rowlessSave(count),
+ * warnSave(period, text), expire(sid), close() }. failSave makes the next 206
+ * for that period fail. warnSave holds that period's next save on a warning
+ * until the client resends the 206 with G=true. stall leaves
  * the next count servlet requests unanswered. dropSave commits the next count
  * saves and then drops the connection instead of answering. htmlSave answers
  * the next count saves with an HTML page instead of a response document,
@@ -75,6 +77,8 @@ async function createMockServer(options = {}) {
   const sessions = new Map();
   // One-shot save failures by period, set with failSave()
   const faults = new Map();
+  // Warnings that hold the next save by period, set with warnSave()
+  const warnings = new Map();
   // Servlet requests left to hold open without an answer, set with stall()
   let stalls = 0;
   // Saves left to commit and then answer by dropping the connection, set
@@ -134,7 +138,15 @@ async function createMockServer(options = {}) {
     return session;
   }
 
-  const newEnv = session => ({ db, session, quirks, persist, faults, ctx: { stale: new Map(), suppress204: false } });
+  const newEnv = session => ({
+    db,
+    session,
+    quirks,
+    persist,
+    faults,
+    warnings,
+    ctx: { stale: new Map(), suppress204: false },
+  });
 
   function handleServlet(body, res) {
     if (stalls > 0) {
@@ -192,6 +204,7 @@ async function createMockServer(options = {}) {
       db = freshDb();
       sessions.clear();
       faults.clear();
+      warnings.clear();
       stalls = 0;
       if (stateFile && fs.existsSync(stateFile)) fs.unlinkSync(stateFile);
       return send(res, 200, 'reset');
@@ -252,6 +265,7 @@ async function createMockServer(options = {}) {
       db = freshDb();
       sessions.clear();
       faults.clear();
+      warnings.clear();
       stalls = 0;
       drops = 0;
       htmlSaves = { count: 0, commit: true };
@@ -259,6 +273,9 @@ async function createMockServer(options = {}) {
     },
     failSave(period, error = SAVE_FAULT) {
       faults.set(period, error);
+    },
+    warnSave(period, text) {
+      warnings.set(period, text);
     },
     stall(count = 1) {
       stalls = count;

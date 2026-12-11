@@ -191,6 +191,7 @@ class Costpoint {
     if (this.timesheetStatusCode !== 'S') {
       throw new Error('Timesheet was not signed (status: ' + this.timesheetStatus + ')');
     }
+    return { warnings: [] };
   }
 
   async close() {

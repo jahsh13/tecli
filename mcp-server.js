@@ -364,8 +364,8 @@ function buildServer(options = {}) {
       await releaseClient();
       const cp = await launchForPeriod(credentials(), back);
       try {
-        await cp.sign();
-        return text(`Timesheet signed.\n\n${formatTimesheet(cp.getData(), back)}`);
+        const { warnings } = await cp.sign();
+        return text(`Timesheet signed.${saveNotes(warnings)}\n\n${formatTimesheet(cp.getData(), back)}`);
       } finally {
         await cp.close().catch(() => {});
       }

@@ -938,12 +938,17 @@
         throw new Error(errorData.error || 'Failed to sign timesheet');
       }
 
+      const result = await response.json();
       hideAllModals();
       updateSyncStatus('idle');
-      showSuccess('Timesheet signed successfully! Reloading...');
-      setTimeout(() => {
-        window.location.reload();
-      }, 1000);
+      showSaved('Timesheet signed successfully! Reloading...', result.warnings);
+      const noted = result.warnings && result.warnings.length > 0;
+      setTimeout(
+        () => {
+          window.location.reload();
+        },
+        noted ? 8000 : 1000
+      );
     } catch (err) {
       console.error('Sign failed:', err);
       showError(err.message || 'Failed to sign timesheet. It may already be signed.');

@@ -352,6 +352,8 @@ class DirectClient {
     // Requests sent that may have committed something (WRITE_COMMAND),
     // counted before sending: a lost response does not mean nothing landed
     this.writesSent = 0;
+    // Warnings from a Correct, reported with the save that follows it
+    this._heldWarnings = [];
     this.lastPutId = 0;
     this._actionSeq = 0;
     this.dates = null;
@@ -1261,14 +1263,15 @@ class DirectClient {
 
     this._buildTableRows();
     debug('Timesheet saved.');
-    return { warnings };
+    return { warnings: this._takeWarnings(warnings) };
   }
 
   /**
-   * Send a save batch. A 206 that Costpoint holds on warnings alone (2026-12-07:
-   * the Flexible Time Bank notice) is acknowledged like the browser does once
-   * the user accepts it: a bare 206 with G=true and no PUT, which commits the
-   * held save. Returns the parsed final reply and the warning texts.
+   * Send a batch ending in a 206 save (edits, sign confirm, Correct). A 206
+   * that Costpoint holds on warnings alone (2026-12-07: the Flexible Time Bank
+   * notice) is acknowledged like the browser does once the user accepts it: a
+   * bare 206 with G=true and no PUT, which commits the held save. Returns the
+   * parsed final reply and the warning texts.
    */
   async _sendSave(body) {
     let parsed = await this._postSave(body);
@@ -1405,7 +1408,7 @@ class DirectClient {
     this._revisionMeta = null;
     this._revisionRowNum = null;
     debug('Timesheet saved with revision explanation.');
-    return { warnings };
+    return { warnings: this._takeWarnings(warnings) };
   }
 
   /**
@@ -1537,6 +1540,7 @@ class DirectClient {
    *      confirms the sign dialog).
    *
    * Run it on a fresh session (launch, optionally selectPeriod, then sign).
+   * Returns { warnings }: what Costpoint warned about when it accepted it.
    */
   async sign() {
     const idx = this.periodIdx;
@@ -1568,12 +1572,10 @@ class DirectClient {
     // editFlag 18 + CMD 206. Deliberately NOT save()/_buildSaveBatch, whose
     // shape diverges from the browser (editFlag 65562, all K1 rows PUT) and
     // is the prime suspect for the session state that gets signs ignored.
+    // Its 206 can be held on a warning like any save (the Flexible Time Bank
+    // notice names signing), and is acknowledged the same way.
     this.parentData.rows[idx][this.parentCol.ACTION_CD] = 'S';
-    const confirmResp = await this._postServlet(this._buildSignConfirmBatch());
-    if (confirmResp.includes('onServletException')) {
-      throw new Error('Server error during sign confirm. Please try again.');
-    }
-    const confirmParsed = protocol.parseResponse(confirmResp);
+    const { parsed: confirmParsed, warnings } = await this._sendSave(this._buildSignConfirmBatch());
     const confirmErr = protocol.checkErrors(confirmParsed);
     if (protocol.checkRescds(confirmParsed) || confirmErr) {
       throw new Error('Sign confirm error: ' + (confirmErr || 'server rejected the sign save'));
@@ -1592,6 +1594,7 @@ class DirectClient {
       throw new Error('Sign did not take effect (status is still "' + status + '")');
     }
     debug('Timesheet signed.');
+    return { warnings: this._takeWarnings(warnings) };
   }
 
   /**
@@ -1874,11 +1877,11 @@ class DirectClient {
     );
     this._applyRefresh(eventParsed);
 
-    const saveParsed = this._parseActionResponse(
-      await this._postServlet(this._buildCorrectSaveBatch()),
-      'Correct timesheet save'
-    );
+    const { parsed: saveParsed, warnings } = await this._sendSave(this._buildCorrectSaveBatch());
+    this._checkActionResponse(saveParsed, 'Correct timesheet save');
     this._applyRefresh(saveParsed);
+    // Correct runs inside an edit, so its warnings go out with the next save
+    this._heldWarnings = [...(this._heldWarnings || []), ...warnings];
 
     // A live correction once committed while its save response still showed
     // the week closed, so confirm with a fresh fetch before failing
@@ -1900,12 +1903,22 @@ class DirectClient {
     if (respText.includes('onServletException')) {
       throw new Error(label + ' caused a server error. Session may be invalid.');
     }
-    const parsed = protocol.parseResponse(respText);
+    return this._checkActionResponse(protocol.parseResponse(respText), label);
+  }
+
+  _checkActionResponse(parsed, label) {
     const err = protocol.checkErrors(parsed);
     if (protocol.checkRescds(parsed) || err) {
       throw new Error(label + ' error: ' + (err || 'server rejected the request'));
     }
     return parsed;
+  }
+
+  // Warnings of this reply plus those held from a Correct earlier in the edit
+  _takeWarnings(warnings) {
+    const all = [...(this._heldWarnings || []), ...warnings];
+    this._heldWarnings = [];
+    return all;
   }
 
   // Takes the parent (K0) and child (K1) rows a 204 refresh carries, keeping

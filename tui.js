@@ -169,7 +169,7 @@ function noteClientPeriods(cp) {
 }
 
 // Editing a processed previous week reopens it, and it must be signed again
-// warnings: what Costpoint warned about when it accepted the save
+// warnings: what Costpoint warned about when it accepted the save or sign
 function savedStatus(msg, warnings = []) {
   if (warnings.length > 0) {
     setStatus(chalk.green(msg) + '  ' + chalk.yellow('Note: ' + warnings.join(' ')), 15000);
@@ -320,14 +320,15 @@ async function doSign() {
     // workaround as signTimesheet() in server.js. getClient() launches the
     // previous week fresh and selects it before anything else runs.
     await releaseClient();
+    let warnings = [];
     await withClient(async cp => {
-      await cp.sign();
+      ({ warnings } = await cp.sign());
       storeClientData(cp);
       saveCache();
     }, viewPeriod);
     loadViewData();
     pendingChanges.clear();
-    setStatus(chalk.green('Timesheet signed.'), 3000);
+    savedStatus('Timesheet signed.', warnings);
   } catch (e) {
     setStatus(chalk.red('Sign failed: ' + e.message), 5000);
   } finally {

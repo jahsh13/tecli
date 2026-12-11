@@ -1,7 +1,8 @@
 'use strict';
 
 // A save that Costpoint holds on a warning (the 2026-12-07 Flexible Time Bank
-// notice) commits once the client acknowledges it, like the browser.
+// notice) commits once the client acknowledges it, like the browser. The same
+// hold can land on the 206 of a sign or a Correct.
 
 const { test, describe, beforeEach, afterEach } = require('node:test');
 const assert = require('node:assert/strict');
@@ -39,5 +40,33 @@ describe('mock save held on a warning', () => {
     const cp = await mock.launch();
     await cp.set(0, 15, 4);
     assert.deepEqual((await cp.save()).warnings, []);
+  });
+
+  test('sign acknowledges the warning, signs and reports it', async () => {
+    mock.warnSave(0, FTB_WARNING);
+    const cp = await mock.launch();
+    const result = await cp.sign();
+    assert.deepEqual(result.warnings, [FTB_WARNING]);
+    assert.equal(cp.getData().timesheetStatusCode, 'S');
+    assert.equal(mock.db.period(0).status, 'S');
+  });
+
+  test('a real sign error still fails with the warning set', async () => {
+    mock.warnSave(0, FTB_WARNING);
+    mock.failSave(0, 'Timesheet is read only');
+    const cp = await mock.launch();
+    await assert.rejects(() => cp.sign(), /Timesheet is read only/);
+    assert.equal(mock.db.period(0).status, 'O');
+  });
+
+  test('Correct acknowledges the warning and the next save reports it', async () => {
+    mock.warnSave(1, FTB_WARNING);
+    const cp = await mock.launch();
+    await cp.selectPeriod(1);
+    await cp.set(0, 5, 4);
+    assert.equal(mock.db.period(1).status, 'O');
+    await assert.rejects(() => cp.save(), { name: 'RevisionRequiredError' });
+    const result = await cp.saveWithExplanation('late correction');
+    assert.deepEqual(result.warnings, [FTB_WARNING]);
   });
 });

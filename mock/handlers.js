@@ -552,14 +552,19 @@ function chargeError(line) {
   );
 }
 
+// The one-shot failure set with failSave() for this period, if any
+function takeFault(idx, { faults }) {
+  if (!faults || !faults.has(idx)) return null;
+  const error = faults.get(idx);
+  faults.delete(idx);
+  return { rescd: 0, error };
+}
+
 function commitBuffer(idx, buf, env) {
-  const { db, session, ctx, faults, quirks } = env;
+  const { db, session, ctx, quirks } = env;
   const period = db.period(idx);
-  if (faults && faults.has(idx)) {
-    const error = faults.get(idx);
-    faults.delete(idx);
-    return { rescd: 0, error };
-  }
+  const fault = takeFault(idx, env);
+  if (fault) return fault;
   const explanation = session.explanations.get(idx);
   const cells = changedCells(db, idx, buf);
   if (cells.length > 0 && period.signedOnce && !explanation) {
@@ -636,7 +641,9 @@ function commit(cmd, env) {
   if (session.correctPending.has(idx)) {
     commitCorrection(idx, env);
   } else if (parentPut && parentPut[PARENT.ACTION_CD] === 'S') {
-    commitSign(idx, env);
+    const fault = takeFault(idx, env);
+    if (fault) Object.assign(frame, fault);
+    else commitSign(idx, env);
   } else {
     const buf = session.buffers.get(idx);
     if (buf) Object.assign(frame, commitBuffer(idx, buf, env));

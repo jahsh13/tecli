@@ -249,6 +249,17 @@ describe('tui against the mock', { skip: !hasScript() && 'needs util-linux scrip
     });
   });
 
+  describe('sign', () => {
+    test('[S] gets past a Costpoint warning and shows it as a note', async () => {
+      mock.warnSave(0, 'Warning - You will need to use or reverse your remaining Flexible Time Bank hours.');
+      const t = await startTui();
+      await t.press('S', /Sign timesheet\? \[y\/n\] /);
+      await t.press('y\r', /Timesheet signed\.\s+Note: [\s\S]*Flexible Time Bank/);
+      assert.equal(mock.db.period(0).status, 'S');
+      assert.equal(await t.quit(), 0);
+    });
+  });
+
   describe('past week', () => {
     test('editing a processed week reopens it and [S] signs it', async () => {
       assert.equal(mock.db.period(1).status, 'P');

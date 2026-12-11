@@ -197,6 +197,14 @@ for (const run of QUIRK_RUNS)
       assert.equal(await status(0), 'S');
     });
 
+    test('sign_timesheet gets past a Costpoint warning and passes it on as a note', async () => {
+      mock.warnSave(0, 'Warning - use or reverse your Flexible Time Bank hours.');
+      const res = await call('sign_timesheet');
+      assert.equal(res.isError, false);
+      assert.match(res.text, /^Timesheet signed\.\nNote from Costpoint: Warning - use or reverse/);
+      assert.equal(await status(0), 'S');
+    });
+
     test('sign_timesheet still works after an edit, because it uses a fresh session', async () => {
       await call('set_hours', { line: 0, day: 15, hours: 7 });
       assert.match((await call('show_timesheet')).text, /Status: Open/);

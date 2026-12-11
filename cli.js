@@ -140,9 +140,10 @@ async function withSpinner(text, done, fn) {
   }
 }
 
-// A save Costpoint accepted after a warning (e.g. the Flexible Time Bank notice)
-function showSaveWarnings(s, { warnings }) {
-  s.succeed('Saved');
+// A save or sign Costpoint accepted after a warning (e.g. the Flexible Time
+// Bank notice)
+function showSaveWarnings(s, { warnings }, done = 'Saved') {
+  s.succeed(done);
   for (const w of warnings) console.log(chalk.yellow('  Note: ' + w));
 }
 
@@ -246,8 +247,7 @@ withWeekOptions(
     if (shouldSign) {
       const s = spin('Signing...');
       try {
-        await cp.sign();
-        s.succeed('Signed');
+        showSaveWarnings(s, await cp.sign(), 'Signed');
       } catch (e) {
         s.fail('Signing failed');
         throw e;

@@ -339,8 +339,9 @@ async function signTimesheet(period) {
   try {
     await releaseClient();
     const cp = await launchSignClient(period);
+    let warnings;
     try {
-      await cp.sign();
+      ({ warnings } = await cp.sign());
       storeClientData(cp, period);
       saveCache();
     } finally {
@@ -353,7 +354,7 @@ async function signTimesheet(period) {
 
     lastError = null;
     syncStatus = 'idle';
-    return { success: true };
+    return { success: true, warnings };
   } catch (e) {
     console.error('Sign failed:', e.message);
     lastError = e.message;
@@ -1015,8 +1016,7 @@ app.post('/api/sign', async (req, res) => {
   const period = weekWindow.parsePeriod(req.body && req.body.period, null);
   if (period === null || period >= getPeriodCount()) return res.status(400).json({ error: 'Invalid period' });
   try {
-    await signTimesheet(period);
-    res.json({ success: true });
+    res.json(await signTimesheet(period));
   } catch (e) {
     res.status(500).json({ error: e.message });
   }
